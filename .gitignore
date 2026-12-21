@@ -12,8 +12,7 @@ data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 database/*.db
-models/*.joblib
-!models/.gitkeep
+# Trained models ARE committed (small, compressed) so the app runs without retraining.
 
 # Editors / OS
 .vscode/

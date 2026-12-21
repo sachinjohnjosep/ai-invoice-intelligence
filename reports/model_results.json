@@ -1,0 +1,360 @@
+{
+  "isolation_forest": {
+    "settings": {
+      "feature_set": "all_features",
+      "contamination": 0.12,
+      "n_estimators": 100,
+      "scaled": false
+    },
+    "validation": {
+      "precision": 0.3519,
+      "recall": 0.8636,
+      "f1": 0.5,
+      "false_positive_rate": 0.0848,
+      "false_negative_rate": 0.1364,
+      "tp": 76,
+      "fp": 140,
+      "tn": 1511,
+      "fn": 12,
+      "pr_auc": 0.5421
+    },
+    "test": {
+      "precision": 0.2759,
+      "recall": 0.7356,
+      "f1": 0.4013,
+      "false_positive_rate": 0.1006,
+      "false_negative_rate": 0.2644,
+      "tp": 64,
+      "fp": 168,
+      "tn": 1502,
+      "fn": 23,
+      "pr_auc": 0.3822
+    },
+    "test_recall_by_type": {
+      "inconsistent_supplier_behaviour": 1.0,
+      "unusual_submission_pattern": 1.0,
+      "inflated_amount": 1.0,
+      "duplicate_submission": 0.788,
+      "incorrect_tax": 0.538,
+      "repeated_invoice": 0.455,
+      "unusual_frequency": 0.333
+    }
+  },
+  "supervised": {
+    "best_model": "Random Forest",
+    "threshold": 0.575,
+    "split": {
+      "train": 6504,
+      "validation": 1739,
+      "test": 1757,
+      "train_anomalies": 325,
+      "validation_anomalies": 88,
+      "test_anomalies": 87
+    },
+    "comparison": [
+      {
+        "model": "Random Forest",
+        "cv_pr_auc": 0.9577,
+        "best_params": {
+          "max_depth": 12,
+          "min_samples_leaf": 1,
+          "n_estimators": 400
+        },
+        "threshold": 0.575,
+        "val_precision": 1.0,
+        "val_recall": 0.9205,
+        "val_f1": 0.9586,
+        "val_false_positive_rate": 0.0,
+        "val_false_negative_rate": 0.0795,
+        "val_tp": 81,
+        "val_fp": 0,
+        "val_tn": 1651,
+        "val_fn": 7,
+        "val_pr_auc": 0.9836
+      },
+      {
+        "model": "Logistic Regression",
+        "cv_pr_auc": 0.9569,
+        "best_params": {
+          "C": 0.01
+        },
+        "threshold": 0.6818,
+        "val_precision": 0.9398,
+        "val_recall": 0.8864,
+        "val_f1": 0.9123,
+        "val_false_positive_rate": 0.003,
+        "val_false_negative_rate": 0.1136,
+        "val_tp": 78,
+        "val_fp": 5,
+        "val_tn": 1646,
+        "val_fn": 10,
+        "val_pr_auc": 0.9504
+      },
+      {
+        "model": "Decision Tree",
+        "cv_pr_auc": 0.865,
+        "best_params": {
+          "max_depth": 8,
+          "min_samples_leaf": 5
+        },
+        "threshold": 0.9661,
+        "val_precision": 0.931,
+        "val_recall": 0.9205,
+        "val_f1": 0.9257,
+        "val_false_positive_rate": 0.0036,
+        "val_false_negative_rate": 0.0795,
+        "val_tp": 81,
+        "val_fp": 6,
+        "val_tn": 1645,
+        "val_fn": 7,
+        "val_pr_auc": 0.9454
+      }
+    ],
+    "test": {
+      "Random Forest": {
+        "precision": 1.0,
+        "recall": 0.9425,
+        "f1": 0.9704,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0575,
+        "tp": 82,
+        "fp": 0,
+        "tn": 1670,
+        "fn": 5,
+        "pr_auc": 0.9896,
+        "recall_by_type": {
+          "duplicate_submission": 1.0,
+          "inconsistent_supplier_behaviour": 1.0,
+          "inflated_amount": 1.0,
+          "unusual_submission_pattern": 1.0,
+          "repeated_invoice": 1.0,
+          "incorrect_tax": 0.923,
+          "unusual_frequency": 0.333
+        }
+      },
+      "Logistic Regression": {
+        "precision": 0.9524,
+        "recall": 0.9195,
+        "f1": 0.9357,
+        "false_positive_rate": 0.0024,
+        "false_negative_rate": 0.0805,
+        "tp": 80,
+        "fp": 4,
+        "tn": 1666,
+        "fn": 7,
+        "pr_auc": 0.9753,
+        "recall_by_type": {
+          "duplicate_submission": 1.0,
+          "inconsistent_supplier_behaviour": 1.0,
+          "inflated_amount": 1.0,
+          "unusual_submission_pattern": 1.0,
+          "incorrect_tax": 0.846,
+          "repeated_invoice": 0.727,
+          "unusual_frequency": 0.667
+        }
+      },
+      "Decision Tree": {
+        "precision": 0.9878,
+        "recall": 0.931,
+        "f1": 0.9586,
+        "false_positive_rate": 0.0006,
+        "false_negative_rate": 0.069,
+        "tp": 81,
+        "fp": 1,
+        "tn": 1669,
+        "fn": 6,
+        "pr_auc": 0.9427,
+        "recall_by_type": {
+          "duplicate_submission": 1.0,
+          "repeated_invoice": 1.0,
+          "inflated_amount": 1.0,
+          "unusual_submission_pattern": 1.0,
+          "incorrect_tax": 0.923,
+          "inconsistent_supplier_behaviour": 0.9,
+          "unusual_frequency": 0.333
+        }
+      }
+    },
+    "feature_importance": {
+      "duplicate_score": 0.2838,
+      "amount_vs_supplier_median": 0.162,
+      "vat_rate_changed": 0.0865,
+      "burst_ratio_14d": 0.0639,
+      "number_format_changed": 0.0572,
+      "is_round_amount": 0.0509,
+      "total_difference_abs": 0.0447,
+      "log_total_amount": 0.0404,
+      "days_since_previous_invoice": 0.0316,
+      "frequency_vs_supplier_norm": 0.0288,
+      "is_weekend": 0.0222,
+      "vat_rate_deviation": 0.0204,
+      "supplier_invoice_count": 0.0198,
+      "implied_vat_rate": 0.016,
+      "supplier_transaction_frequency": 0.015,
+      "day_of_month": 0.0145,
+      "is_public_holiday": 0.0112,
+      "invoices_last_14_days": 0.0107,
+      "payment_history": 0.0099,
+      "payment_terms_days": 0.006
+    }
+  },
+  "risk_scoring": {
+    "config": {
+      "review_threshold": 30,
+      "high_risk_threshold": 60,
+      "duplicate_high": 45,
+      "duplicate_medium": 30,
+      "duplicate_low": 15,
+      "amount_very_high": 25,
+      "amount_high": 10,
+      "amount_very_high_ratio": 3.0,
+      "amount_high_ratio": 2.0,
+      "tax_error": 30,
+      "vat_rate_changed": 15,
+      "number_format_changed": 15,
+      "non_working_day": 10,
+      "round_amount": 5,
+      "frequency_spike": 20,
+      "burst_ratio": 4.0,
+      "burst_min_invoices": 3,
+      "isolation_forest": 10,
+      "model_flag": 25
+    },
+    "test_thresholds": [
+      {
+        "threshold": 10,
+        "invoices_to_review": 272,
+        "share_reviewed": 0.1548,
+        "precision": 0.3125,
+        "recall": 0.977
+      },
+      {
+        "threshold": 15,
+        "invoices_to_review": 103,
+        "share_reviewed": 0.0586,
+        "precision": 0.8252,
+        "recall": 0.977
+      },
+      {
+        "threshold": 20,
+        "invoices_to_review": 103,
+        "share_reviewed": 0.0586,
+        "precision": 0.8252,
+        "recall": 0.977
+      },
+      {
+        "threshold": 25,
+        "invoices_to_review": 86,
+        "share_reviewed": 0.0489,
+        "precision": 0.9767,
+        "recall": 0.9655
+      },
+      {
+        "threshold": 30,
+        "invoices_to_review": 86,
+        "share_reviewed": 0.0489,
+        "precision": 0.9767,
+        "recall": 0.9655
+      },
+      {
+        "threshold": 35,
+        "invoices_to_review": 83,
+        "share_reviewed": 0.0472,
+        "precision": 1.0,
+        "recall": 0.954
+      },
+      {
+        "threshold": 40,
+        "invoices_to_review": 83,
+        "share_reviewed": 0.0472,
+        "precision": 1.0,
+        "recall": 0.954
+      },
+      {
+        "threshold": 45,
+        "invoices_to_review": 79,
+        "share_reviewed": 0.045,
+        "precision": 1.0,
+        "recall": 0.908
+      },
+      {
+        "threshold": 50,
+        "invoices_to_review": 78,
+        "share_reviewed": 0.0444,
+        "precision": 1.0,
+        "recall": 0.8966
+      },
+      {
+        "threshold": 55,
+        "invoices_to_review": 69,
+        "share_reviewed": 0.0393,
+        "precision": 1.0,
+        "recall": 0.7931
+      },
+      {
+        "threshold": 60,
+        "invoices_to_review": 59,
+        "share_reviewed": 0.0336,
+        "precision": 1.0,
+        "recall": 0.6782
+      },
+      {
+        "threshold": 65,
+        "invoices_to_review": 52,
+        "share_reviewed": 0.0296,
+        "precision": 1.0,
+        "recall": 0.5977
+      },
+      {
+        "threshold": 70,
+        "invoices_to_review": 38,
+        "share_reviewed": 0.0216,
+        "precision": 1.0,
+        "recall": 0.4368
+      },
+      {
+        "threshold": 75,
+        "invoices_to_review": 31,
+        "share_reviewed": 0.0176,
+        "precision": 1.0,
+        "recall": 0.3563
+      },
+      {
+        "threshold": 80,
+        "invoices_to_review": 28,
+        "share_reviewed": 0.0159,
+        "precision": 1.0,
+        "recall": 0.3218
+      },
+      {
+        "threshold": 85,
+        "invoices_to_review": 7,
+        "share_reviewed": 0.004,
+        "precision": 1.0,
+        "recall": 0.0805
+      },
+      {
+        "threshold": 90,
+        "invoices_to_review": 7,
+        "share_reviewed": 0.004,
+        "precision": 1.0,
+        "recall": 0.0805
+      }
+    ],
+    "test_category_counts": {
+      "Normal invoice": 1671,
+      "High-risk invoice": 59,
+      "Review required": 27
+    },
+    "test_category_anomaly_rate": {
+      "High-risk invoice": 1.0,
+      "Normal invoice": 0.0018,
+      "Review required": 0.9259
+    },
+    "all_category_counts": {
+      "Normal invoice": 9507,
+      "High-risk invoice": 308,
+      "Review required": 185
+    }
+  }
+}

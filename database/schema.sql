@@ -109,3 +109,11 @@ LEFT JOIN reviews r
        ON r.review_id = (SELECT MAX(r2.review_id)
                          FROM reviews r2
                          WHERE r2.invoice_id = i.invoice_id);
+
+-- Most recent risk assessment per invoice.
+CREATE VIEW IF NOT EXISTS latest_risk_assessment AS
+SELECT ra.*
+FROM risk_assessments ra
+WHERE ra.assessment_id = (SELECT MAX(r2.assessment_id)
+                          FROM risk_assessments r2
+                          WHERE r2.invoice_id = ra.invoice_id);

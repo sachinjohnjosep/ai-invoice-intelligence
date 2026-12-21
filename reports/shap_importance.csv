@@ -1,0 +1,27 @@
+feature,description,mean_abs_shap
+duplicate_score,"Duplicate match strength (0 none, 3 high)",0.1501
+amount_vs_supplier_median,Amount compared with this supplier's usual amount,0.0708
+vat_rate_changed,VAT rate differs from this supplier's usual rate,0.0429
+number_format_changed,Invoice number format differs from the supplier's usual format,0.0296
+is_round_amount,Round amount,0.0242
+log_total_amount,Invoice size (gross amount),0.0217
+burst_ratio_14d,Recent 14-day invoice count compared with the supplier's long-run rate,0.0211
+supplier_invoice_count,Number of earlier invoices from this supplier,0.0203
+days_since_previous_invoice,Days since the supplier's previous invoice,0.0201
+total_difference_abs,Total does not equal net + VAT,0.0194
+frequency_vs_supplier_norm,Current invoice frequency compared with the supplier's usual rhythm,0.0141
+supplier_transaction_frequency,Invoices from this supplier in the previous 90 days,0.0112
+is_weekend,Issued on a weekend,0.011
+vat_rate_deviation,Deviation of VAT from the legal 7 % / 19 % rates,0.0106
+implied_vat_rate,VAT rate on the invoice,0.0089
+day_of_month,Day of the month,0.007
+payment_terms_days,Payment terms (days),0.0069
+invoices_last_14_days,Invoices from this supplier in the previous 14 days,0.0059
+payment_history,Share of earlier invoices paid on time,0.0052
+is_public_holiday,Issued on a public holiday,0.0049
+payment_status_paid,Payment status: paid,0.0005
+missingindicator_days_since_previous_invoice,No history available for: days since the supplier's previous invoice,0.0004
+missingindicator_amount_vs_supplier_median,No history available for: amount compared with this supplier's usual amount,0.0004
+missingindicator_frequency_vs_supplier_norm,No history available for: current invoice frequency compared with the supplier's usual rhythm,0.0003
+missingindicator_payment_history,No history available for: share of earlier invoices paid on time,0.0003
+payment_status_overdue,Payment status: overdue,0.0003

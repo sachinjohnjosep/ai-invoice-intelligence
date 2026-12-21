@@ -47,3 +47,16 @@ GERMAN_PUBLIC_HOLIDAYS = [
     "2025-10-03", "2025-12-25", "2025-12-26",
     "2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25",
 ]
+
+# --- Modelling ------------------------------------------------------------------
+# Time-based split: train on the past, choose models on the next quarter,
+# report final results on the most recent quarter (never used before that).
+TRAIN_END_DATE = "2025-12-31"
+VALIDATION_END_DATE = "2026-03-31"
+FIGURES_DIR = PROJECT_ROOT / "reports" / "figures"
+MODEL_RESULTS_PATH = PROJECT_ROOT / "reports" / "model_results.json"
+
+# The company that RECEIVES the invoices (our side). Used to tell the buyer
+# address apart from the supplier on PDF invoices.
+COMPANY_NAME = "Nordlicht Handel GmbH"
+COMPANY_ADDRESS = "Hafenstraße 12, 20457 Hamburg"

@@ -271,6 +271,142 @@ def get_review_history(invoice_id: str, db_path: str | Path = config.DATABASE_PA
         )
 
 
+# --- Risk assessments ----------------------------------------------------------
+
+RISK_COLUMNS = [
+    "invoice_id", "risk_score", "risk_category", "is_potential_duplicate", "is_unusual_transaction",
+    "isolation_forest_score", "model_score", "explanation_json", "model_version",
+]
+
+
+def save_risk_assessments(scored: pd.DataFrame, model_version: str,
+                          db_path: str | Path = config.DATABASE_PATH) -> int:
+    """Append one assessment per invoice (history is kept; the view shows the latest)."""
+    out = scored.copy()
+    out["model_version"] = model_version
+    out["is_potential_duplicate"] = out["is_potential_duplicate"].astype(int)
+    out["is_unusual_transaction"] = out["is_unusual_transaction"].astype(int)
+    with connect(db_path) as conn:
+        conn.executemany(
+            f"INSERT INTO risk_assessments ({', '.join(RISK_COLUMNS)}) "
+            f"VALUES ({', '.join('?' * len(RISK_COLUMNS))})",
+            _to_sql_rows(out, RISK_COLUMNS),
+        )
+    return len(out)
+
+
+def load_dashboard_data(db_path: str | Path = config.DATABASE_PATH) -> pd.DataFrame:
+    """Invoices with features, latest risk assessment and review status (no labels)."""
+    query = _INVOICE_SELECT.replace(
+        "LEFT JOIN invoice_review_status rs USING (invoice_id)",
+        "LEFT JOIN invoice_review_status rs USING (invoice_id) "
+        "LEFT JOIN latest_risk_assessment ra USING (invoice_id)",
+    ).replace(
+        "rs.review_status",
+        "rs.review_status, rs.last_reviewer, rs.last_comment, rs.last_reviewed_at, "
+        "ra.risk_score, ra.risk_category, ra.is_potential_duplicate, ra.is_unusual_transaction, "
+        "ra.isolation_forest_score, ra.model_score, ra.explanation_json, ra.model_version, ra.assessed_at",
+    )
+    with connect(db_path) as conn:
+        return pd.read_sql_query(query + " ORDER BY i.invoice_date, i.invoice_id", conn,
+                                 parse_dates=["invoice_date", "due_date"])
+
+
+# --- New invoices (PDF upload / manual entry) -------------------------------------
+
+def find_supplier_id(supplier_name: str, db_path: str | Path = config.DATABASE_PATH) -> str | None:
+    """Exact (case-insensitive, trimmed) name match against supplier master data."""
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT supplier_id FROM suppliers WHERE lower(trim(supplier_name)) = lower(trim(?))",
+            (supplier_name,),
+        ).fetchone()
+    return row["supplier_id"] if row else None
+
+
+def list_suppliers(db_path: str | Path = config.DATABASE_PATH) -> pd.DataFrame:
+    with connect(db_path) as conn:
+        return pd.read_sql_query("SELECT supplier_id, supplier_name FROM suppliers ORDER BY supplier_name", conn)
+
+
+def next_id(prefix: str, table: str, column: str, width: int,
+            db_path: str | Path = config.DATABASE_PATH) -> str:
+    with connect(db_path) as conn:
+        row = conn.execute(f"SELECT MAX({column}) FROM {table} WHERE {column} LIKE ?", (f"{prefix}%",)).fetchone()
+    last = int(row[0].removeprefix(prefix)) if row[0] else 0
+    return f"{prefix}{last + 1:0{width}d}"
+
+
+def add_invoice(invoice: dict, source: str = "pdf_upload",
+                db_path: str | Path = config.DATABASE_PATH) -> str:
+    """Insert one invoice (creating the supplier if new). Returns the new invoice_id.
+
+    `invoice` needs supplier_name, invoice_number, invoice_date, invoice_amount,
+    tax_amount, total_amount; due_date and supplier_id are optional.
+    """
+    required = ["supplier_name", "invoice_number", "invoice_date", "invoice_amount", "tax_amount", "total_amount"]
+    missing = [f for f in required if invoice.get(f) in (None, "") or pd.isna(invoice.get(f))]
+    if missing:
+        raise ValueError(f"cannot save invoice, missing: {', '.join(missing)}")
+    supplier_id = invoice.get("supplier_id") or find_supplier_id(invoice["supplier_name"], db_path)
+    invoice_id = next_id("INV-", "invoices", "invoice_id", 6, db_path)
+    with connect(db_path) as conn:
+        if supplier_id is None:
+            supplier_id = next_id("SUP-", "suppliers", "supplier_id", 4, db_path)
+            conn.execute("INSERT INTO suppliers (supplier_id, supplier_name) VALUES (?, ?)",
+                         (supplier_id, invoice["supplier_name"].strip()))
+        due = invoice.get("due_date")
+        conn.execute(
+            "INSERT INTO invoices (invoice_id, supplier_id, invoice_number, invoice_date, due_date, "
+            "invoice_amount, tax_amount, total_amount, payment_status, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+            (invoice_id, supplier_id, str(invoice["invoice_number"]).strip(),
+             pd.Timestamp(invoice["invoice_date"]).strftime("%Y-%m-%d"),
+             pd.Timestamp(due).strftime("%Y-%m-%d") if due not in (None, "") and pd.notna(due) else None,
+             float(invoice["invoice_amount"]), float(invoice["tax_amount"]), float(invoice["total_amount"]), source),
+        )
+    return invoice_id
+
+
+def save_features(features: pd.DataFrame, db_path: str | Path = config.DATABASE_PATH) -> None:
+    """Insert or replace history features for the given invoices."""
+    with connect(db_path) as conn:
+        conn.executemany(
+            f"INSERT OR REPLACE INTO invoice_features ({', '.join(FEATURE_COLUMNS)}) "
+            f"VALUES ({', '.join('?' * len(FEATURE_COLUMNS))})",
+            _to_sql_rows(features, FEATURE_COLUMNS),
+        )
+
+
+def save_extraction(file_name: str, method: str, confidence: float, extracted: dict,
+                    needs_manual_review: bool, invoice_id: str | None = None,
+                    db_path: str | Path = config.DATABASE_PATH) -> int:
+    import json
+
+    with connect(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO extraction_results (invoice_id, file_name, method, confidence, extracted_json, "
+            "needs_manual_review) VALUES (?, ?, ?, ?, ?, ?)",
+            (invoice_id, file_name, method, round(float(confidence), 3),
+             json.dumps(extracted, default=str, ensure_ascii=False), int(needs_manual_review)),
+        )
+        return cur.lastrowid
+
+
+def load_extractions(db_path: str | Path = config.DATABASE_PATH) -> pd.DataFrame:
+    with connect(db_path) as conn:
+        return pd.read_sql_query("SELECT * FROM extraction_results ORDER BY extraction_id DESC", conn)
+
+
+def review_overview(db_path: str | Path = config.DATABASE_PATH) -> pd.DataFrame:
+    """All reviews with invoice context, newest first (audit trail)."""
+    with connect(db_path) as conn:
+        return pd.read_sql_query(
+            "SELECT r.review_id, r.invoice_id, s.supplier_name, i.total_amount, r.decision, r.reviewer, "
+            "r.comment, r.reviewed_at FROM reviews r JOIN invoices i USING (invoice_id) "
+            "JOIN suppliers s USING (supplier_id) ORDER BY r.review_id DESC", conn)
+
+
 # --- Command line ------------------------------------------------------------
 
 def build_demo_database(

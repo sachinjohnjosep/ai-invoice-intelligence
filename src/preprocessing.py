@@ -191,7 +191,10 @@ NUMERIC_FEATURES = [
     "days_since_previous_invoice",
     "supplier_transaction_frequency",
     "frequency_vs_supplier_norm",
+    "invoices_last_14_days",
+    "burst_ratio_14d",
     "payment_history",
+    "duplicate_score",
 ]
 CATEGORICAL_FEATURES = ["payment_status"]
 
@@ -212,6 +215,19 @@ def _changed_from_previous_mode(df: pd.DataFrame, column: str) -> pd.Series:
                 usual = max(counts, key=counts.get)
                 result.at[idx] = int(value != usual)
             counts[value] = counts.get(value, 0) + 1
+    return result
+
+
+def _count_previous_within(df: pd.DataFrame, days: int) -> pd.Series:
+    """Per invoice: number of the supplier's earlier invoices dated within the last `days` days.
+
+    Expects df sorted by supplier and date.
+    """
+    result = pd.Series(0, index=df.index, dtype=int)
+    for _, group in df.groupby("supplier_id", sort=False):
+        values = group["invoice_date"].to_numpy(dtype="datetime64[D]")
+        left = np.searchsorted(values, values - np.timedelta64(days, "D"), side="left")
+        result.loc[group.index] = np.arange(len(values)) - left
     return result
 
 
@@ -248,6 +264,14 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         (out["supplier_transaction_frequency"] + 1) / (typical_frequency + 1)
     ).round(3)
 
+    # Short-term bursts: earlier invoices in the last 14 days vs. what this
+    # supplier's long-run rate would predict for 14 days.
+    out["invoices_last_14_days"] = _count_previous_within(out, days=14)
+    first_date = out.groupby("supplier_id")["invoice_date"].transform("min")
+    history_days = (out["invoice_date"] - first_date).dt.days.clip(lower=14)
+    expected_14d = out["supplier_invoice_count"] * 14 / history_days
+    out["burst_ratio_14d"] = (out["invoices_last_14_days"] / expected_14d.clip(lower=0.25)).round(3)
+
     out = out.drop(columns=["_vat_rounded", "_number_shape"])
     return out.sort_values(["invoice_date", "invoice_id"]).reset_index(drop=True)
 
@@ -271,9 +295,25 @@ def build_preprocessor(scale: bool = True) -> ColumnTransformer:
     )
 
 
+DUPLICATE_SCORE = {"high": 3, "medium": 2, "low": 1}
+
+
+def add_duplicate_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Run duplicate detection and add its flags plus a numeric `duplicate_score` (0-3).
+
+    Only EARLIER invoices can make an invoice a potential duplicate, so this
+    feature is leakage-safe as well.
+    """
+    from src.duplicate_detection import flag_potential_duplicates
+
+    out = flag_potential_duplicates(df)
+    out["duplicate_score"] = out["duplicate_strength"].map(DUPLICATE_SCORE).fillna(0).astype(int)
+    return out
+
+
 def prepare_dataset(df: pd.DataFrame) -> pd.DataFrame:
     """Full chain used by notebooks, models and the app."""
-    return build_features(validate_invoices(clean_invoices(df)))
+    return add_duplicate_features(build_features(validate_invoices(clean_invoices(df))))
 
 
 # --- Data quality report -----------------------------------------------------------
@@ -350,7 +390,7 @@ def main() -> None:
         raise SystemExit(f"{args.input} not found. Run first: python -m src.data_generation")
     raw = pd.read_csv(args.input, dtype={"invoice_number": str})
     prepared = prepare_dataset(raw)
-    pairs = detect_duplicate_pairs(prepared)
+    pairs = detect_duplicate_pairs(prepared)  # pair view for the report
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     prepared.to_csv(args.output, index=False)
