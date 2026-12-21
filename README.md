@@ -34,13 +34,20 @@ Synthetic generator ─► preprocessing ─────────────
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m database.database --reset   # build the SQLite database with 1,000 generated invoices
-python -m src.data_generation --n-invoices 5 --n-suppliers 3 --output data/raw/first_five_invoices.csv
+python -m src.data_generation                                  # 10,000 synthetic invoices -> data/raw/invoices.csv
+python -m database.database --from-csv data/raw/invoices.csv   # load them into SQLite
+python -m src.preprocessing                                    # clean, validate, features + data quality report
 pytest
 ```
 
 ## Progress
 See [docs/progress.md](docs/progress.md). Column definitions: [docs/data_dictionary.md](docs/data_dictionary.md).
 
+## Dataset
+10,000 synthetic invoices from 150 German suppliers (2025-01 to 2026-06, EUR, 19 %/7 % VAT), with seasonality and realistic supplier behaviour. 500 invoices (5 %) are controlled anomalies in seven scenarios. See [data dictionary](docs/data_dictionary.md) and [anomaly scenarios](docs/anomaly_scenarios.md).
+
+## Duplicate detection
+Invoice numbers are normalised (`RE-2026-114`, `RE 2026/114`, `re2026114` → `RE2026114`) and compared within the same supplier using five rules of decreasing strength. High-strength rules found all 150 injected duplicate submissions with no false alarms on this synthetic data ([findings](docs/findings_duplicate_detection.md)).
+
 ## Sections still to be written
-Dataset description · Data processing · ML methodology · Model evaluation (real results only) · Screenshots · Limitations
+ML methodology · Model evaluation (real results only) · Screenshots · Limitations

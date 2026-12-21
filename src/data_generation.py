@@ -79,6 +79,20 @@ def generate_suppliers(n_suppliers: int, rng: np.random.Generator, fake: Faker) 
     return suppliers
 
 
+def working_days() -> pd.DatetimeIndex:
+    """Mon-Fri in the data period, without German public holidays."""
+    days = pd.bdate_range(config.DATA_START_DATE, config.DATA_END_DATE)
+    return days[~days.isin(pd.to_datetime(config.GERMAN_PUBLIC_HOLIDAYS))]
+
+
+def roll_to_working_day(dates: pd.Series) -> pd.Series:
+    """Move weekend/holiday dates forward to the next working day (stays within the period)."""
+    days = working_days()
+    positions = np.searchsorted(days.to_numpy(), pd.to_datetime(dates).to_numpy())
+    positions = np.minimum(positions, len(days) - 1)
+    return pd.Series(days[positions], index=dates.index)
+
+
 def business_day_weights(days: pd.DatetimeIndex) -> np.ndarray:
     """Sampling probability for each business day.
 
@@ -112,7 +126,7 @@ def _rolling_count_previous(dates: pd.Series, window_days: int) -> np.ndarray:
 
 def _add_history_features(df: pd.DataFrame) -> pd.DataFrame:
     """Add features that depend only on each supplier's *previous* invoices."""
-    df = df.sort_values(["supplier_id", "invoice_date"]).copy()
+    df = df.sort_values(["supplier_id", "invoice_date"], kind="stable").copy()
     grouped = df.groupby("supplier_id", sort=False)
 
     df["days_since_previous_invoice"] = grouped["invoice_date"].diff().dt.days
@@ -131,70 +145,109 @@ def _add_history_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def assign_payment_status(
+    due_dates: pd.Series, on_time_rate: pd.Series, rng: np.random.Generator
+) -> tuple[np.ndarray, np.ndarray]:
+    """Payment status at the fixed reference date, plus a hidden paid-on-time flag.
+
+    Returns (payment_status, paid_on_time) where paid_on_time is 1/0 for paid
+    invoices and NaN otherwise.
+    """
+    n = len(due_dates)
+    reference = pd.Timestamp(config.REFERENCE_DATE)
+    is_due = (due_dates < reference).to_numpy()
+    paid_on_time = rng.random(n) < on_time_rate.to_numpy()
+    paid_late = ~paid_on_time & (rng.random(n) < 0.85)
+    paid_early_if_not_due = rng.random(n) < 0.35
+    status = np.select(
+        [is_due & (paid_on_time | paid_late), is_due, paid_early_if_not_due],
+        ["paid", "overdue", "paid"],
+        default="pending",
+    )
+    flag = np.where(status == "paid", paid_on_time.astype(float), np.nan)
+    return status, flag
+
+
+def format_invoice_number(fmt: str, date: pd.Timestamp, seq: int) -> str:
+    return fmt.format(year=date.year, seq=seq)
+
+
 def generate_invoices(
     n_invoices: int = 10_000,
     n_suppliers: int = config.N_SUPPLIERS,
     seed: int = config.RANDOM_SEED,
+    anomaly_share: float = 0.0,
 ) -> pd.DataFrame:
-    """Generate `n_invoices` normal (non-anomalous) synthetic invoices.
+    """Generate `n_invoices` synthetic invoices.
 
+    anomaly_share=0.0 (default) gives only normal invoices. With e.g. 0.05,
+    about 5 % of the final rows are controlled anomaly scenarios, see
+    `src/anomaly_injection.py` and docs/anomaly_scenarios.md.
     The same `seed` always produces exactly the same dataset.
     """
     if n_invoices < 1 or n_suppliers < 1:
         raise ValueError("n_invoices and n_suppliers must be positive integers")
+    if not 0 <= anomaly_share < 0.5:
+        raise ValueError("anomaly_share must be between 0 and 0.5")
+
+    # Imported here to avoid a circular import (anomaly_injection uses helpers above).
+    from src.anomaly_injection import inject_after_numbering, inject_before_numbering, plan_anomalies
 
     rng = np.random.default_rng(seed)
     fake = Faker("de_DE")
     fake.seed_instance(seed)
 
     suppliers = generate_suppliers(n_suppliers, rng, fake)
+    plan = plan_anomalies(n_invoices, anomaly_share)
+    n_base = n_invoices - plan.rows_added
 
     # 1. Assign each invoice to a supplier according to its activity weight.
     weights = suppliers["activity_weight"] / suppliers["activity_weight"].sum()
-    supplier_idx = rng.choice(len(suppliers), size=n_invoices, p=weights)
+    supplier_idx = rng.choice(len(suppliers), size=n_base, p=weights)
     df = suppliers.iloc[supplier_idx].reset_index(drop=True)
 
     # 2. Invoice dates: business days only, with seasonality and growth.
-    business_days = pd.bdate_range(config.DATA_START_DATE, config.DATA_END_DATE)
+    business_days = working_days()
     day_weights = business_day_weights(business_days)
-    df["invoice_date"] = business_days[rng.choice(len(business_days), size=n_invoices, p=day_weights)]
+    df["invoice_date"] = business_days[rng.choice(len(business_days), size=n_base, p=day_weights)]
     df["due_date"] = df["invoice_date"] + pd.to_timedelta(df["payment_terms_days"], unit="D")
 
     # 3. Amounts: net amount varies around the supplier's typical amount.
-    df["invoice_amount"] = np.round(df["typical_amount"] * rng.lognormal(0, 0.25, n_invoices), 2)
+    df["invoice_amount"] = np.round(df["typical_amount"] * rng.lognormal(0, 0.25, n_base), 2)
     df["tax_amount"] = np.round(df["invoice_amount"] * df["vat_rate"], 2)
     df["total_amount"] = np.round(df["invoice_amount"] + df["tax_amount"], 2)
 
     # 4. Payment status relative to a fixed reference date (reproducible).
-    reference = pd.Timestamp(config.REFERENCE_DATE)
-    is_due = df["due_date"] < reference
-    paid_on_time = rng.random(n_invoices) < df["on_time_rate"]
-    paid_late = ~paid_on_time & (rng.random(n_invoices) < 0.85)
-    paid_early_if_not_due = rng.random(n_invoices) < 0.35
-    df["payment_status"] = np.select(
-        [is_due & (paid_on_time | paid_late), is_due, paid_early_if_not_due],
-        ["paid", "overdue", "paid"],
-        default="pending",
+    df["payment_status"], df["_paid_on_time"] = assign_payment_status(
+        df["due_date"], df["on_time_rate"], rng
     )
-    df["_paid_on_time"] = np.where(df["payment_status"] == "paid", paid_on_time, np.nan)
 
-    # 5. Supplier-specific, sequential invoice numbers.
-    df = df.sort_values(["supplier_id", "invoice_date"]).reset_index(drop=True)
-    seq = df.groupby("supplier_id").cumcount() + df["first_sequence_number"]
-    df["invoice_number"] = [
-        fmt.format(year=d.year, seq=s)
-        for fmt, d, s in zip(df["invoice_number_format"], df["invoice_date"], seq)
-    ]
-
-    # 6. History-based features, then a global chronological invoice_id.
-    df = _add_history_features(df)
-    df = df.sort_values(["invoice_date", "supplier_id"]).reset_index(drop=True)
-    df["invoice_id"] = [f"INV-{i:06d}" for i in range(1, n_invoices + 1)]
-
-    # 7. Ground-truth labels: all normal for now (anomalies come on Days 3-4).
+    # 5. Ground-truth labels: normal by default. Phase 1 of the anomaly
+    #    scenarios runs before numbering so injected invoices get normal numbers.
     df["duplicate_indicator"] = 0
     df["anomaly_indicator"] = 0
     df["anomaly_type"] = "none"
+    if plan.total > 0:
+        df = inject_before_numbering(df, suppliers, plan, rng)
+
+    # 6. Supplier-specific, sequential invoice numbers (in date order).
+    df = df.sort_values(["supplier_id", "invoice_date"], kind="stable").reset_index(drop=True)
+    seq = df.groupby("supplier_id").cumcount() + df["first_sequence_number"]
+    df["invoice_number"] = [
+        format_invoice_number(fmt, d, s)
+        for fmt, d, s in zip(df["invoice_number_format"], df["invoice_date"], seq)
+    ]
+    if plan.total > 0:
+        df = inject_after_numbering(df, plan, rng)
+    df["duplicate_indicator"] = df["duplicate_indicator"].astype(int)
+    df["anomaly_indicator"] = df["anomaly_indicator"].astype(int)
+
+    # 7. History-based features (computed AFTER injection, because in reality
+    #    an injected invoice is part of the supplier history), then a global
+    #    chronological invoice_id.
+    df = _add_history_features(df)
+    df = df.sort_values(["invoice_date", "supplier_id"], kind="stable").reset_index(drop=True)
+    df["invoice_id"] = [f"INV-{i:06d}" for i in range(1, len(df) + 1)]
 
     output_columns = [
         "invoice_id", "supplier_id", "supplier_name", "invoice_number",
@@ -231,8 +284,12 @@ def describe_dataset(df: pd.DataFrame) -> str:
         "VAT rates:         " + " | ".join(f"{r:.0%}: {s:.1%}" for r, s in vat.items()),
         "Payment status:    " + " | ".join(f"{k}: {v:.1%}" for k, v in status.items()),
         "Missing values:    " + (", ".join(f"{c} {n}" for c, n in df.isna().sum().items() if n) or "none"),
-        f"Anomalies:         {int(df['anomaly_indicator'].sum()):,} labelled",
+        f"Anomalies:         {int(df['anomaly_indicator'].sum()):,} labelled "
+        f"({df['anomaly_indicator'].mean():.1%}), of which "
+        f"{int(df['duplicate_indicator'].sum()):,} duplicate submissions",
     ]
+    types = df.loc[df["anomaly_indicator"] == 1, "anomaly_type"].value_counts()
+    lines += [f"  - {name:<32}{count:>5}" for name, count in types.items()]
     return "\n".join(lines)
 
 
@@ -241,10 +298,12 @@ def main() -> None:
     parser.add_argument("--n-invoices", type=int, default=10_000)
     parser.add_argument("--n-suppliers", type=int, default=config.N_SUPPLIERS)
     parser.add_argument("--seed", type=int, default=config.RANDOM_SEED)
+    parser.add_argument("--anomaly-share", type=float, default=config.ANOMALY_SHARE,
+                        help="share of anomalous invoices (0 = only normal invoices)")
     parser.add_argument("--output", default=str(config.RAW_DATA_DIR / "invoices.csv"))
     args = parser.parse_args()
 
-    invoices = generate_invoices(args.n_invoices, args.n_suppliers, args.seed)
+    invoices = generate_invoices(args.n_invoices, args.n_suppliers, args.seed, args.anomaly_share)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     invoices.to_csv(args.output, index=False)
     with pd.option_context("display.max_columns", None, "display.width", 200):

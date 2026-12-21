@@ -29,6 +29,7 @@ DATA_END_DATE = "2026-06-30"
 REFERENCE_DATE = "2026-07-15"
 PAYMENT_TERMS_DAYS = (14, 30, 60)
 N_SUPPLIERS = 150
+ANOMALY_SHARE = 0.05           # ~5 % of invoices are controlled anomaly scenarios
 
 # Relative invoice volume per calendar month (1.0 = average).
 # Quarter-end months and December are busier (closing, budget spending),
@@ -39,3 +40,10 @@ MONTHLY_SEASONALITY = {
 }
 MONTH_END_BOOST = 1.5          # many suppliers bill in the last 3 business days of a month
 ANNUAL_GROWTH_RATE = 0.10      # invoice volume grows ~10 % per year
+
+# German nationwide public holidays in the data period (used as a feature).
+GERMAN_PUBLIC_HOLIDAYS = [
+    "2025-01-01", "2025-04-18", "2025-04-21", "2025-05-01", "2025-05-29", "2025-06-09",
+    "2025-10-03", "2025-12-25", "2025-12-26",
+    "2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25",
+]
