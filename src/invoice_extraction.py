@@ -200,7 +200,8 @@ def _supplier_name(text: str) -> tuple[str | None, float]:
         if config.COMPANY_NAME.lower() in line.lower():
             continue
         if LEGAL_FORM.search(line) and len(line) <= 80:
-            return re.sub(r"\s{2,}.*$", "", line), 0.85
+            name = re.split(r"\s{3,}|\t", line)[0]          # drop text from a neighbouring column
+            return re.sub(r"\s+", " ", name).strip(" .,;"), 0.85
     return (lines[0], 0.4) if lines else (None, 0.0)
 
 
