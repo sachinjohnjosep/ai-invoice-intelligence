@@ -41,7 +41,7 @@ def test_due_date_after_invoice_date(invoices):
 
 
 def test_first_invoice_per_supplier_has_no_history(invoices):
-    first = invoices.sort_values("invoice_date").groupby("supplier_id").head(1)
+    first = invoices.sort_values("invoice_id").groupby("supplier_id").head(1)  # ids are chronological
     assert first["days_since_previous_invoice"].isna().all()
     assert (first["supplier_transaction_frequency"] == 0).all()
 
@@ -56,3 +56,49 @@ def test_labels_are_split_from_features(invoices):
 def test_invalid_sizes_raise(n_invoices, n_suppliers):
     with pytest.raises(ValueError):
         generate_invoices(n_invoices=n_invoices, n_suppliers=n_suppliers)
+
+
+# --- Day 3: full dataset realism ------------------------------------------
+
+from src import config  # noqa: E402
+from src.data_generation import business_day_weights, describe_dataset  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def full_dataset() -> pd.DataFrame:
+    return generate_invoices()  # 10,000 invoices, default seed
+
+
+def test_full_dataset_size_and_period(full_dataset):
+    assert len(full_dataset) == 10_000
+    assert full_dataset["invoice_date"].min() >= pd.Timestamp(config.DATA_START_DATE)
+    assert full_dataset["invoice_date"].max() <= pd.Timestamp(config.DATA_END_DATE)
+    assert (full_dataset["invoice_date"].dt.day_of_week < 5).all()  # no weekends
+
+
+def test_day_weights_are_probabilities():
+    days = pd.bdate_range(config.DATA_START_DATE, config.DATA_END_DATE)
+    weights = business_day_weights(days)
+    assert len(weights) == len(days)
+    assert (weights > 0).all()
+    assert weights.sum() == pytest.approx(1.0)
+
+
+def test_december_busier_than_august(full_dataset):
+    per_month = full_dataset["invoice_date"].dt.month.value_counts()
+    assert per_month[12] > 1.5 * per_month[8]
+
+
+def test_few_suppliers_send_many_invoices(full_dataset):
+    counts = full_dataset["supplier_id"].value_counts()
+    assert counts.iloc[0] > 5 * counts.median()
+
+
+def test_invoice_numbers_unique_per_supplier(full_dataset):
+    # Day 4 will inject duplicates on purpose; normal data must have none.
+    assert not full_dataset.duplicated(["supplier_id", "invoice_number"]).any()
+
+
+def test_describe_dataset_mentions_key_facts(full_dataset):
+    summary = describe_dataset(full_dataset)
+    assert "10,000" in summary and "VAT rates" in summary

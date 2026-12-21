@@ -19,6 +19,7 @@ Design decisions
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -78,6 +79,28 @@ def generate_suppliers(n_suppliers: int, rng: np.random.Generator, fake: Faker) 
     return suppliers
 
 
+def business_day_weights(days: pd.DatetimeIndex) -> np.ndarray:
+    """Sampling probability for each business day.
+
+    weight = month seasonality x month-end boost x yearly growth trend,
+    normalised to sum to 1 so it can be passed to rng.choice(p=...).
+    """
+    seasonality = days.month.map(config.MONTHLY_SEASONALITY).to_numpy(dtype=float)
+
+    # Rank of each day counted from the end of its month: 0 = last business day.
+    month_key = days.to_period("M")
+    days_from_month_end = (
+        pd.Series(1, index=days).groupby(month_key).cumcount(ascending=False).to_numpy()
+    )
+    month_end = np.where(days_from_month_end < 3, config.MONTH_END_BOOST, 1.0)
+
+    years_elapsed = (days - days[0]).days.to_numpy() / 365.25
+    growth = (1 + config.ANNUAL_GROWTH_RATE) ** years_elapsed
+
+    weights = seasonality * month_end * growth
+    return weights / weights.sum()
+
+
 def _rolling_count_previous(dates: pd.Series, window_days: int) -> np.ndarray:
     """For each date, count earlier dates within the previous `window_days`."""
     values = dates.to_numpy(dtype="datetime64[D]")
@@ -131,9 +154,10 @@ def generate_invoices(
     supplier_idx = rng.choice(len(suppliers), size=n_invoices, p=weights)
     df = suppliers.iloc[supplier_idx].reset_index(drop=True)
 
-    # 2. Invoice dates on business days only (companies rarely invoice on Sundays).
+    # 2. Invoice dates: business days only, with seasonality and growth.
     business_days = pd.bdate_range(config.DATA_START_DATE, config.DATA_END_DATE)
-    df["invoice_date"] = business_days[rng.integers(0, len(business_days), n_invoices)]
+    day_weights = business_day_weights(business_days)
+    df["invoice_date"] = business_days[rng.choice(len(business_days), size=n_invoices, p=day_weights)]
     df["due_date"] = df["invoice_date"] + pd.to_timedelta(df["payment_terms_days"], unit="D")
 
     # 3. Amounts: net amount varies around the supplier's typical amount.
@@ -189,6 +213,29 @@ def split_features_and_labels(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFr
     return features, labels
 
 
+def describe_dataset(df: pd.DataFrame) -> str:
+    """Plain-text sanity summary printed after generation."""
+    amounts = df["total_amount"]
+    vat = (df["tax_amount"] / df["invoice_amount"]).round(2).value_counts(normalize=True)
+    status = df["payment_status"].value_counts(normalize=True)
+    per_supplier = df["supplier_id"].value_counts()
+    top10_share = per_supplier.head(10).sum() / len(df)
+    lines = [
+        f"Invoices:          {len(df):,}",
+        f"Suppliers:         {df['supplier_id'].nunique():,} "
+        f"(top 10 send {top10_share:.0%} of invoices)",
+        f"Date range:        {df['invoice_date'].min():%Y-%m-%d} to {df['invoice_date'].max():%Y-%m-%d}",
+        f"Total value:       {amounts.sum():,.2f} {config.CURRENCY}",
+        f"Gross amount:      median {amounts.median():,.2f} | 95th pct {amounts.quantile(0.95):,.2f}"
+        f" | max {amounts.max():,.2f}",
+        "VAT rates:         " + " | ".join(f"{r:.0%}: {s:.1%}" for r, s in vat.items()),
+        "Payment status:    " + " | ".join(f"{k}: {v:.1%}" for k, v in status.items()),
+        "Missing values:    " + (", ".join(f"{c} {n}" for c, n in df.isna().sum().items() if n) or "none"),
+        f"Anomalies:         {int(df['anomaly_indicator'].sum()):,} labelled",
+    ]
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate synthetic invoices")
     parser.add_argument("--n-invoices", type=int, default=10_000)
@@ -198,10 +245,12 @@ def main() -> None:
     args = parser.parse_args()
 
     invoices = generate_invoices(args.n_invoices, args.n_suppliers, args.seed)
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     invoices.to_csv(args.output, index=False)
     with pd.option_context("display.max_columns", None, "display.width", 200):
         print(invoices.head())
-    print(f"\nSaved {len(invoices):,} invoices to {args.output}")
+    print(f"\nSaved {len(invoices):,} invoices to {args.output}\n")
+    print(describe_dataset(invoices))
 
 
 if __name__ == "__main__":

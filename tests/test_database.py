@@ -157,3 +157,26 @@ def test_reset_and_build(tmp_path):
     assert counts["invoices"] == 50 and counts["reviews"] == 0
     reset_database(path)
     assert table_counts(path)["invoices"] == 0
+
+
+def test_csv_load_matches_csv(tmp_path):
+    from database.database import load_csv_into_database
+
+    csv_path = tmp_path / "invoices.csv"
+    df = generate_invoices(n_invoices=120, n_suppliers=8, seed=5)
+    df.to_csv(csv_path, index=False)
+    db = tmp_path / "from_csv.db"
+    counts = load_csv_into_database(csv_path, db)
+    assert counts["invoices"] == 120
+    loaded = load_invoices(db).set_index("invoice_id").sort_index()
+    original = df.set_index("invoice_id").sort_index()
+    assert (loaded["invoice_number"] == original["invoice_number"]).all()
+    assert loaded["total_amount"].to_numpy() == pytest.approx(original["total_amount"].to_numpy())
+    assert loaded["days_since_previous_invoice"].isna().sum() == original["days_since_previous_invoice"].isna().sum()
+
+
+def test_csv_load_missing_file_gives_clear_error(tmp_path):
+    from database.database import load_csv_into_database
+
+    with pytest.raises(FileNotFoundError, match="python -m src.data_generation"):
+        load_csv_into_database(tmp_path / "nope.csv", tmp_path / "x.db")

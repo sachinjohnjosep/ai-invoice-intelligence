@@ -3,8 +3,8 @@
 | Day | Task | Status |
 |---|---|---|
 | 1 | Environment, repo, Colab, packages, DB schema, first 5 records | done (Tesseract + Colab to confirm) |
-| 2 | Database layer: search, approval workflow, rebuild command, data dictionary | in progress |
-| 3 | Generate 10,000 records | |
+| 2 | Database layer: search, approval workflow, rebuild command, data dictionary | done |
+| 3 | Generate 10,000 records (seasonality, CSV, DB load, sanity charts) | in progress |
 | 4 | Inject anomaly scenarios | |
 | 5 | Cleaning and validation, data quality report | |
 | 6 | Invoice-number normalisation, duplicate detection | |

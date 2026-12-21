@@ -284,15 +284,36 @@ def build_demo_database(
     return table_counts(db_path)
 
 
+def load_csv_into_database(
+    csv_path: str | Path = config.RAW_DATA_DIR / "invoices.csv",
+    db_path: str | Path = config.DATABASE_PATH,
+) -> dict[str, int]:
+    """Reset the database and load a generated CSV, so the CSV and the DB are identical."""
+    csv_path = Path(csv_path)
+    if not csv_path.exists():
+        raise FileNotFoundError(
+            f"{csv_path} not found. Create it first with: python -m src.data_generation"
+        )
+    df = pd.read_csv(csv_path, parse_dates=["invoice_date", "due_date"],
+                     dtype={"invoice_number": str})
+    reset_database(db_path)
+    insert_invoice_dataset(df, db_path)
+    return table_counts(db_path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Create or rebuild the invoice database")
     parser.add_argument("--reset", action="store_true",
                         help="delete the database and rebuild it with generated invoices")
     parser.add_argument("--n-invoices", type=int, default=1_000)
+    parser.add_argument("--from-csv", metavar="PATH",
+                        help="reset the database and load this CSV instead of generating data")
     parser.add_argument("--db", default=str(config.DATABASE_PATH))
     args = parser.parse_args()
 
-    if args.reset:
+    if args.from_csv:
+        counts = load_csv_into_database(args.from_csv, args.db)
+    elif args.reset:
         counts = build_demo_database(args.n_invoices, args.db)
     else:
         init_database(args.db)

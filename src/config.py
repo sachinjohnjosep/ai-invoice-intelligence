@@ -29,3 +29,13 @@ DATA_END_DATE = "2026-06-30"
 REFERENCE_DATE = "2026-07-15"
 PAYMENT_TERMS_DAYS = (14, 30, 60)
 N_SUPPLIERS = 150
+
+# Relative invoice volume per calendar month (1.0 = average).
+# Quarter-end months and December are busier (closing, budget spending),
+# August is quiet (summer holidays in Germany).
+MONTHLY_SEASONALITY = {
+    1: 0.90, 2: 0.95, 3: 1.15, 4: 0.95, 5: 0.95, 6: 1.15,
+    7: 0.90, 8: 0.70, 9: 1.15, 10: 1.00, 11: 1.05, 12: 1.30,
+}
+MONTH_END_BOOST = 1.5          # many suppliers bill in the last 3 business days of a month
+ANNUAL_GROWTH_RATE = 0.10      # invoice volume grows ~10 % per year
