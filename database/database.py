@@ -7,6 +7,7 @@ injection and quoting bugs.
 """
 from __future__ import annotations
 
+import argparse
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,7 +16,7 @@ from pathlib import Path
 import pandas as pd
 
 from src import config
-from src.data_generation import LABEL_COLUMNS
+from src.data_generation import LABEL_COLUMNS, generate_invoices
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
@@ -23,6 +24,9 @@ INVOICE_COLUMNS = [
     "invoice_id", "supplier_id", "invoice_number", "invoice_date", "due_date",
     "invoice_amount", "tax_amount", "total_amount", "payment_status",
 ]
+REVIEW_DECISIONS = ("approved", "rejected", "further_review")
+PAYMENT_STATUSES = ("paid", "pending", "overdue")
+
 FEATURE_COLUMNS = [
     "invoice_id", "payment_history", "supplier_transaction_frequency",
     "days_since_previous_invoice",
@@ -123,7 +127,180 @@ def list_tables(db_path: str | Path = config.DATABASE_PATH) -> list[str]:
     return [r["name"] for r in rows]
 
 
+def reset_database(db_path: str | Path = config.DATABASE_PATH) -> None:
+    """Delete the database file (if any) and create an empty schema."""
+    Path(db_path).unlink(missing_ok=True)
+    init_database(db_path)
+
+
+def table_counts(db_path: str | Path = config.DATABASE_PATH) -> dict[str, int]:
+    """Number of rows per table, useful as a quick sanity check."""
+    tables = list_tables(db_path)
+    with connect(db_path) as conn:
+        # Table names come from sqlite_master (not user input), so the f-string is safe.
+        return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+
+
+# --- Reading invoices ------------------------------------------------------
+
+_INVOICE_SELECT = """
+    SELECT i.invoice_id, i.supplier_id, s.supplier_name, i.invoice_number,
+           i.invoice_date, i.due_date, i.payment_status, i.currency,
+           i.invoice_amount, i.tax_amount, i.total_amount, i.source,
+           f.payment_history, f.supplier_transaction_frequency,
+           f.days_since_previous_invoice,
+           rs.review_status
+    FROM invoices i
+    JOIN suppliers s USING (supplier_id)
+    LEFT JOIN invoice_features f USING (invoice_id)
+    LEFT JOIN invoice_review_status rs USING (invoice_id)
+"""
+
+
+def get_invoice(invoice_id: str, db_path: str | Path = config.DATABASE_PATH) -> dict | None:
+    """One invoice as a dictionary, or None if it does not exist."""
+    with connect(db_path) as conn:
+        row = conn.execute(_INVOICE_SELECT + " WHERE i.invoice_id = ?", (invoice_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def search_invoices(
+    db_path: str | Path = config.DATABASE_PATH,
+    *,
+    text: str | None = None,
+    supplier_ids: list[str] | None = None,
+    payment_statuses: list[str] | None = None,
+    review_statuses: list[str] | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    min_total: float | None = None,
+    limit: int | None = None,
+) -> pd.DataFrame:
+    """Filter invoices. Every argument is optional; None means "no filter".
+
+    `text` searches invoice id, invoice number and supplier name
+    (case-insensitive). Dates are ISO strings 'YYYY-MM-DD' and inclusive.
+    This is the query behind the dashboard's Invoice Management page.
+    """
+    conditions: list[str] = []
+    params: list = []
+
+    if text:
+        conditions.append(
+            "(i.invoice_id LIKE ? OR i.invoice_number LIKE ? OR s.supplier_name LIKE ?)"
+        )
+        params += [f"%{text.strip()}%"] * 3
+    for column, values in (
+        ("i.supplier_id", supplier_ids),
+        ("i.payment_status", payment_statuses),
+        ("rs.review_status", review_statuses),
+    ):
+        if values:
+            # One "?" per value: the values themselves never touch the SQL text.
+            conditions.append(f"{column} IN ({', '.join('?' * len(values))})")
+            params += list(values)
+    if date_from:
+        conditions.append("i.invoice_date >= ?")
+        params.append(date_from)
+    if date_to:
+        conditions.append("i.invoice_date <= ?")
+        params.append(date_to)
+    if min_total is not None:
+        conditions.append("i.total_amount >= ?")
+        params.append(min_total)
+
+    query = _INVOICE_SELECT
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += " ORDER BY i.invoice_date DESC, i.invoice_id DESC"
+    if limit is not None:
+        query += " LIMIT ?"
+        params.append(int(limit))
+
+    with connect(db_path) as conn:
+        return pd.read_sql_query(query, conn, params=params,
+                                 parse_dates=["invoice_date", "due_date"])
+
+
+def load_labels(db_path: str | Path = config.DATABASE_PATH) -> pd.DataFrame:
+    """Synthetic ground truth. Use ONLY for model evaluation, never as a feature."""
+    with connect(db_path) as conn:
+        return pd.read_sql_query("SELECT * FROM ground_truth_labels ORDER BY invoice_id", conn)
+
+
+# --- Approval workflow -------------------------------------------------------
+
+def add_review(
+    invoice_id: str,
+    decision: str,
+    reviewer: str,
+    comment: str | None = None,
+    db_path: str | Path = config.DATABASE_PATH,
+) -> int:
+    """Record a human decision. Returns the new review_id.
+
+    Raises ValueError with a readable message for bad input, so the dashboard
+    can show it to the user instead of crashing.
+    """
+    if decision not in REVIEW_DECISIONS:
+        raise ValueError(f"decision must be one of {REVIEW_DECISIONS}, got {decision!r}")
+    if not reviewer or not reviewer.strip():
+        raise ValueError("reviewer name is required")
+    if decision in ("rejected", "further_review") and not (comment and comment.strip()):
+        # Business rule: a rejection or escalation must say why (audit trail).
+        raise ValueError(f"a comment is required when the decision is '{decision}'")
+
+    with connect(db_path) as conn:
+        exists = conn.execute("SELECT 1 FROM invoices WHERE invoice_id = ?", (invoice_id,)).fetchone()
+        if not exists:
+            raise ValueError(f"invoice {invoice_id!r} does not exist")
+        cursor = conn.execute(
+            "INSERT INTO reviews (invoice_id, decision, reviewer, comment) VALUES (?, ?, ?, ?)",
+            (invoice_id, decision, reviewer.strip(), comment.strip() if comment else None),
+        )
+        return cursor.lastrowid
+
+
+def get_review_history(invoice_id: str, db_path: str | Path = config.DATABASE_PATH) -> pd.DataFrame:
+    """All decisions for one invoice, oldest first."""
+    with connect(db_path) as conn:
+        return pd.read_sql_query(
+            "SELECT review_id, decision, reviewer, comment, reviewed_at "
+            "FROM reviews WHERE invoice_id = ? ORDER BY review_id",
+            conn, params=[invoice_id],
+        )
+
+
+# --- Command line ------------------------------------------------------------
+
+def build_demo_database(
+    n_invoices: int,
+    db_path: str | Path = config.DATABASE_PATH,
+    seed: int = config.RANDOM_SEED,
+) -> dict[str, int]:
+    """Reset the database and fill it with freshly generated invoices."""
+    reset_database(db_path)
+    insert_invoice_dataset(generate_invoices(n_invoices=n_invoices, seed=seed), db_path)
+    return table_counts(db_path)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Create or rebuild the invoice database")
+    parser.add_argument("--reset", action="store_true",
+                        help="delete the database and rebuild it with generated invoices")
+    parser.add_argument("--n-invoices", type=int, default=1_000)
+    parser.add_argument("--db", default=str(config.DATABASE_PATH))
+    args = parser.parse_args()
+
+    if args.reset:
+        counts = build_demo_database(args.n_invoices, args.db)
+    else:
+        init_database(args.db)
+        counts = table_counts(args.db)
+    print(f"Database ready at {args.db}")
+    for table, n in counts.items():
+        print(f"  {table:<22}{n:>8,} rows")
+
+
 if __name__ == "__main__":
-    init_database()
-    print(f"Database ready at {config.DATABASE_PATH}")
-    print("Tables:", ", ".join(list_tables()))
+    main()

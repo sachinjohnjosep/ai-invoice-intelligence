@@ -70,3 +70,90 @@ def test_negative_amount_rejected(db_path):
             "invoice_amount, tax_amount, total_amount) "
             "VALUES ('I1', 'S1', 'RE-1', '2026-01-01', -5, 0, -5)"
         )
+
+
+# --- Day 2: search, approval workflow, rebuild ------------------------------
+
+from database.database import (  # noqa: E402
+    add_review, build_demo_database, get_invoice, get_review_history,
+    load_labels, reset_database, search_invoices, table_counts,
+)
+
+
+@pytest.fixture
+def filled_db(db_path):
+    insert_invoice_dataset(generate_invoices(n_invoices=200, n_suppliers=10, seed=11), db_path)
+    return db_path
+
+
+def test_new_invoice_is_pending_review(filled_db):
+    invoice = get_invoice("INV-000001", filled_db)
+    assert invoice["review_status"] == "pending_review"
+
+
+def test_get_unknown_invoice_returns_none(filled_db):
+    assert get_invoice("INV-999999", filled_db) is None
+
+
+def test_search_without_filters_returns_everything(filled_db):
+    assert len(search_invoices(filled_db)) == 200
+
+
+def test_search_filters_are_combined(filled_db):
+    result = search_invoices(
+        filled_db, payment_statuses=["paid"], date_from="2025-06-01",
+        date_to="2025-12-31", min_total=500,
+    )
+    assert len(result) > 0
+    assert (result["payment_status"] == "paid").all()
+    assert result["invoice_date"].between("2025-06-01", "2025-12-31").all()
+    assert (result["total_amount"] >= 500).all()
+
+
+def test_text_search_is_case_insensitive(filled_db):
+    name = get_invoice("INV-000001", filled_db)["supplier_name"]
+    result = search_invoices(filled_db, text=name.lower()[:5])
+    assert "INV-000001" in set(result["invoice_id"])
+
+
+def test_search_treats_quotes_as_plain_text(filled_db):
+    # A classic SQL-injection string must simply find nothing, not break the query.
+    assert search_invoices(filled_db, text="x' OR '1'='1").empty
+
+
+def test_latest_review_decides_status(filled_db):
+    add_review("INV-000001", "further_review", "anna", "check order", filled_db)
+    add_review("INV-000001", "approved", "ben", db_path=filled_db)
+    assert get_invoice("INV-000001", filled_db)["review_status"] == "approved"
+    history = get_review_history("INV-000001", filled_db)
+    assert list(history["decision"]) == ["further_review", "approved"]
+    assert len(search_invoices(filled_db, review_statuses=["approved"])) == 1
+
+
+@pytest.mark.parametrize(
+    "invoice_id, decision, reviewer, comment",
+    [
+        ("INV-000001", "fraud", "anna", "x"),          # unknown decision
+        ("INV-000001", "approved", "  ", None),        # missing reviewer
+        ("INV-000001", "rejected", "anna", None),      # rejection without reason
+        ("INV-999999", "approved", "anna", None),      # unknown invoice
+    ],
+)
+def test_invalid_reviews_rejected(filled_db, invoice_id, decision, reviewer, comment):
+    with pytest.raises(ValueError):
+        add_review(invoice_id, decision, reviewer, comment, filled_db)
+    assert get_review_history("INV-000001", filled_db).empty
+
+
+def test_labels_only_via_load_labels(filled_db):
+    labels = load_labels(filled_db)
+    assert len(labels) == 200
+    assert "anomaly_indicator" not in search_invoices(filled_db).columns
+
+
+def test_reset_and_build(tmp_path):
+    path = tmp_path / "demo.db"
+    counts = build_demo_database(50, path)
+    assert counts["invoices"] == 50 and counts["reviews"] == 0
+    reset_database(path)
+    assert table_counts(path)["invoices"] == 0

@@ -93,3 +93,19 @@ CREATE TABLE IF NOT EXISTS extraction_results (
     needs_manual_review  INTEGER NOT NULL DEFAULT 1 CHECK (needs_manual_review IN (0, 1)),
     extracted_at         TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Current approval status per invoice = its most recent review, or
+-- 'pending_review' if nobody has reviewed it yet. A VIEW stores no data:
+-- it is a saved query, so it can never get out of sync with `reviews`.
+CREATE VIEW IF NOT EXISTS invoice_review_status AS
+SELECT
+    i.invoice_id,
+    COALESCE(r.decision, 'pending_review') AS review_status,
+    r.reviewer      AS last_reviewer,
+    r.comment       AS last_comment,
+    r.reviewed_at   AS last_reviewed_at
+FROM invoices i
+LEFT JOIN reviews r
+       ON r.review_id = (SELECT MAX(r2.review_id)
+                         FROM reviews r2
+                         WHERE r2.invoice_id = i.invoice_id);

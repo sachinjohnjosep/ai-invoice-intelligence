@@ -34,13 +34,13 @@ Synthetic generator ─► preprocessing ─────────────
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m database.database      # create the SQLite database
+python -m database.database --reset   # build the SQLite database with 1,000 generated invoices
 python -m src.data_generation --n-invoices 5 --n-suppliers 3 --output data/raw/first_five_invoices.csv
 pytest
 ```
 
 ## Progress
-See [docs/progress.md](docs/progress.md).
+See [docs/progress.md](docs/progress.md). Column definitions: [docs/data_dictionary.md](docs/data_dictionary.md).
 
 ## Sections still to be written
 Dataset description · Data processing · ML methodology · Model evaluation (real results only) · Screenshots · Limitations
