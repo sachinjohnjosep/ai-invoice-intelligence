@@ -84,6 +84,9 @@ All history-based features use only the supplier's **earlier** invoices.
 | `number_format_changed` | invoice-number pattern (`AA-9999-9999`) differs from the supplier's usual pattern | inconsistent supplier, duplicates |
 | `supplier_invoice_count` | number of earlier invoices from this supplier | context: little history = less certainty |
 | `frequency_vs_supplier_norm` | current 90-day frequency ÷ supplier's usual frequency | unusual frequency |
+| `invoices_last_14_days` | supplier's invoices in the previous 14 days | unusual frequency |
+| `burst_ratio_14d` | 14-day count ÷ the supplier's long-run 14-day rate | unusual frequency |
+| `duplicate_score` | strength of the best duplicate match (0 none, 1 low, 2 medium, 3 high) from `src/duplicate_detection.py` | duplicates, repeated invoices |
 | `days_since_previous_invoice`, `supplier_transaction_frequency`, `payment_history` | from the raw dataset | unusual frequency |
 | `payment_status` (categorical) | one-hot encoded | general |
 
