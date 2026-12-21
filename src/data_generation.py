@@ -1,0 +1,208 @@
+"""Synthetic invoice data generation.
+
+Day 1 scope: generate *normal* invoices with realistic supplier behaviour.
+Controlled anomaly scenarios (duplicates, inflated amounts, wrong tax, ...)
+are injected on Days 3-4 by separate functions, so every anomaly can be
+documented and switched on or off individually.
+
+Design decisions
+----------------
+* Every supplier gets a hidden "profile" (typical amount, VAT rate, payment
+  terms, activity level). Invoices are then sampled from that profile, which
+  creates supplier-specific patterns that the models can learn later.
+* History-based features (days since previous invoice, frequency, payment
+  history) are computed only from *earlier* invoices of the same supplier.
+  Using future invoices would be data leakage.
+* Ground-truth label columns are listed in LABEL_COLUMNS and must never be
+  used as model inputs. `split_features_and_labels` separates them.
+"""
+from __future__ import annotations
+
+import argparse
+
+import numpy as np
+import pandas as pd
+from faker import Faker
+
+from src import config
+
+# Columns that describe the synthetic "truth". Never feed these to a model.
+LABEL_COLUMNS = ["duplicate_indicator", "anomaly_indicator", "anomaly_type"]
+
+# Different suppliers format invoice numbers differently. This variety is
+# what the duplicate detector will have to normalise on Day 6.
+INVOICE_NUMBER_FORMATS = [
+    "RE-{year}-{seq:04d}",    # German "Rechnung"
+    "INV{seq:06d}",
+    "{year}/{seq:05d}",
+    "R{year}{seq:04d}",
+    "RG {year} {seq:03d}",
+]
+
+SUPPLIER_CATEGORIES = {
+    # category: (median net amount in EUR, VAT rate)
+    "Office supplies": (350, config.STANDARD_VAT_RATE),
+    "IT services": (4_500, config.STANDARD_VAT_RATE),
+    "Consulting": (8_000, config.STANDARD_VAT_RATE),
+    "Logistics": (1_800, config.STANDARD_VAT_RATE),
+    "Facility management": (2_500, config.STANDARD_VAT_RATE),
+    "Catering": (900, config.REDUCED_VAT_RATE),
+    "Printed media": (600, config.REDUCED_VAT_RATE),
+}
+
+
+def generate_suppliers(n_suppliers: int, rng: np.random.Generator, fake: Faker) -> pd.DataFrame:
+    """Create supplier master data plus a hidden behavioural profile."""
+    categories = rng.choice(list(SUPPLIER_CATEGORIES), size=n_suppliers)
+    medians = np.array([SUPPLIER_CATEGORIES[c][0] for c in categories], dtype=float)
+
+    suppliers = pd.DataFrame(
+        {
+            "supplier_id": [f"SUP-{i:04d}" for i in range(1, n_suppliers + 1)],
+            "supplier_name": [fake.unique.company() for _ in range(n_suppliers)],
+            "supplier_category": categories,
+            "vat_rate": [SUPPLIER_CATEGORIES[c][1] for c in categories],
+            # Each supplier varies around its category median (log-normal,
+            # because money amounts are positive and right-skewed).
+            "typical_amount": np.round(medians * rng.lognormal(0, 0.5, n_suppliers), 2),
+            "payment_terms_days": rng.choice(config.PAYMENT_TERMS_DAYS, size=n_suppliers),
+            # Probability that *we* pay this supplier on time.
+            "on_time_rate": rng.beta(9, 1.5, size=n_suppliers),
+            # Pareto weights: a few suppliers send many invoices, most send few
+            # (typical accounts-payable pattern).
+            "activity_weight": rng.pareto(1.5, size=n_suppliers) + 1,
+            "invoice_number_format": rng.choice(INVOICE_NUMBER_FORMATS, size=n_suppliers),
+            "first_sequence_number": rng.integers(1, 500, size=n_suppliers),
+        }
+    )
+    return suppliers
+
+
+def _rolling_count_previous(dates: pd.Series, window_days: int) -> np.ndarray:
+    """For each date, count earlier dates within the previous `window_days`."""
+    values = dates.to_numpy(dtype="datetime64[D]")
+    window_start = values - np.timedelta64(window_days, "D")
+    # Number of earlier invoices with date >= window_start (array is sorted).
+    left = np.searchsorted(values, window_start, side="left")
+    return np.arange(len(values)) - left
+
+
+def _add_history_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Add features that depend only on each supplier's *previous* invoices."""
+    df = df.sort_values(["supplier_id", "invoice_date"]).copy()
+    grouped = df.groupby("supplier_id", sort=False)
+
+    df["days_since_previous_invoice"] = grouped["invoice_date"].diff().dt.days
+
+    df["supplier_transaction_frequency"] = np.concatenate(
+        [_rolling_count_previous(g["invoice_date"], 90) for _, g in grouped]
+    )
+
+    # Share of earlier *paid* invoices of this supplier that were paid on time.
+    # shift(1) excludes the current invoice -> no leakage from the present.
+    # "_paid_on_time" is 1/0 for paid invoices and NaN for unpaid ones;
+    # expanding().mean() ignores the NaNs.
+    df["payment_history"] = grouped["_paid_on_time"].transform(
+        lambda s: s.shift(1).expanding().mean()
+    ).round(3)
+    return df
+
+
+def generate_invoices(
+    n_invoices: int = 10_000,
+    n_suppliers: int = config.N_SUPPLIERS,
+    seed: int = config.RANDOM_SEED,
+) -> pd.DataFrame:
+    """Generate `n_invoices` normal (non-anomalous) synthetic invoices.
+
+    The same `seed` always produces exactly the same dataset.
+    """
+    if n_invoices < 1 or n_suppliers < 1:
+        raise ValueError("n_invoices and n_suppliers must be positive integers")
+
+    rng = np.random.default_rng(seed)
+    fake = Faker("de_DE")
+    fake.seed_instance(seed)
+
+    suppliers = generate_suppliers(n_suppliers, rng, fake)
+
+    # 1. Assign each invoice to a supplier according to its activity weight.
+    weights = suppliers["activity_weight"] / suppliers["activity_weight"].sum()
+    supplier_idx = rng.choice(len(suppliers), size=n_invoices, p=weights)
+    df = suppliers.iloc[supplier_idx].reset_index(drop=True)
+
+    # 2. Invoice dates on business days only (companies rarely invoice on Sundays).
+    business_days = pd.bdate_range(config.DATA_START_DATE, config.DATA_END_DATE)
+    df["invoice_date"] = business_days[rng.integers(0, len(business_days), n_invoices)]
+    df["due_date"] = df["invoice_date"] + pd.to_timedelta(df["payment_terms_days"], unit="D")
+
+    # 3. Amounts: net amount varies around the supplier's typical amount.
+    df["invoice_amount"] = np.round(df["typical_amount"] * rng.lognormal(0, 0.25, n_invoices), 2)
+    df["tax_amount"] = np.round(df["invoice_amount"] * df["vat_rate"], 2)
+    df["total_amount"] = np.round(df["invoice_amount"] + df["tax_amount"], 2)
+
+    # 4. Payment status relative to a fixed reference date (reproducible).
+    reference = pd.Timestamp(config.REFERENCE_DATE)
+    is_due = df["due_date"] < reference
+    paid_on_time = rng.random(n_invoices) < df["on_time_rate"]
+    paid_late = ~paid_on_time & (rng.random(n_invoices) < 0.85)
+    paid_early_if_not_due = rng.random(n_invoices) < 0.35
+    df["payment_status"] = np.select(
+        [is_due & (paid_on_time | paid_late), is_due, paid_early_if_not_due],
+        ["paid", "overdue", "paid"],
+        default="pending",
+    )
+    df["_paid_on_time"] = np.where(df["payment_status"] == "paid", paid_on_time, np.nan)
+
+    # 5. Supplier-specific, sequential invoice numbers.
+    df = df.sort_values(["supplier_id", "invoice_date"]).reset_index(drop=True)
+    seq = df.groupby("supplier_id").cumcount() + df["first_sequence_number"]
+    df["invoice_number"] = [
+        fmt.format(year=d.year, seq=s)
+        for fmt, d, s in zip(df["invoice_number_format"], df["invoice_date"], seq)
+    ]
+
+    # 6. History-based features, then a global chronological invoice_id.
+    df = _add_history_features(df)
+    df = df.sort_values(["invoice_date", "supplier_id"]).reset_index(drop=True)
+    df["invoice_id"] = [f"INV-{i:06d}" for i in range(1, n_invoices + 1)]
+
+    # 7. Ground-truth labels: all normal for now (anomalies come on Days 3-4).
+    df["duplicate_indicator"] = 0
+    df["anomaly_indicator"] = 0
+    df["anomaly_type"] = "none"
+
+    output_columns = [
+        "invoice_id", "supplier_id", "supplier_name", "invoice_number",
+        "invoice_date", "due_date", "payment_status",
+        "invoice_amount", "tax_amount", "total_amount",
+        "payment_history", "supplier_transaction_frequency", "days_since_previous_invoice",
+        *LABEL_COLUMNS,
+    ]
+    return df[output_columns]
+
+
+def split_features_and_labels(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return (features, labels). Labels keep invoice_id so they can be joined back."""
+    labels = df[["invoice_id", *LABEL_COLUMNS]].copy()
+    features = df.drop(columns=LABEL_COLUMNS)
+    return features, labels
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate synthetic invoices")
+    parser.add_argument("--n-invoices", type=int, default=10_000)
+    parser.add_argument("--n-suppliers", type=int, default=config.N_SUPPLIERS)
+    parser.add_argument("--seed", type=int, default=config.RANDOM_SEED)
+    parser.add_argument("--output", default=str(config.RAW_DATA_DIR / "invoices.csv"))
+    args = parser.parse_args()
+
+    invoices = generate_invoices(args.n_invoices, args.n_suppliers, args.seed)
+    invoices.to_csv(args.output, index=False)
+    with pd.option_context("display.max_columns", None, "display.width", 200):
+        print(invoices.head())
+    print(f"\nSaved {len(invoices):,} invoices to {args.output}")
+
+
+if __name__ == "__main__":
+    main()

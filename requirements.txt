@@ -1,0 +1,25 @@
+# Data processing
+pandas>=2.2
+numpy>=1.26
+faker>=40,<41           # pinned major version: Faker output can change between versions
+
+# Machine learning and explainability
+scikit-learn>=1.5
+shap>=0.46
+joblib>=1.4
+rapidfuzz>=3.9          # fuzzy invoice-number matching (Week 1, optional)
+
+# Invoice extraction
+pymupdf>=1.24           # imported as "pymupdf" (or the older alias "fitz")
+pytesseract>=0.3.10     # Python wrapper; the Tesseract binary is installed separately
+pillow>=10.0
+
+# Visualisation and app
+streamlit>=1.38
+plotly>=5.22
+matplotlib>=3.8
+seaborn>=0.13
+
+# Testing and notebooks
+pytest>=8.0
+jupyter>=1.0

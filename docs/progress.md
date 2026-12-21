@@ -1,0 +1,14 @@
+# Progress tracker
+
+| Day | Task | Status |
+|---|---|---|
+| 1 | Environment, repo, Colab, packages, DB schema, first 5 records | in progress |
+| 2 | Refine database schema, load data | |
+| 3 | Generate 10,000 records | |
+| 4 | Inject anomaly scenarios | |
+| 5 | Cleaning and validation, data quality report | |
+| 6 | Invoice-number normalisation, duplicate detection | |
+| 7 | Duplicate detection tests and findings | |
+| 8-14 | EDA, features, rules, Isolation Forest, classifiers, evaluation | |
+| 15-21 | PDF + OCR extraction, DB integration, dashboard, XAI, approvals | |
+| 22-28 | Integration, error handling, testing, docs, deployment | |
