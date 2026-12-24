@@ -19,6 +19,6 @@
 | 20-21 | Streamlit dashboard (5 pages), approval workflow, audit trail | done |
 | 22-24 | End-to-end pipeline command, error handling, app smoke tests | done |
 | 25-27 | README with real results and screenshots, deployment guide | done |
-| 28 | Deploy to Streamlit Community Cloud | ready, needs your account (see `docs/deployment.md`) |
+| 28 | Deploy to Streamlit Community Cloud | done: https://ai-invoice-intelligence-aypyyhba4mfymqjnj4bugt.streamlit.app |
 
 **Status:** 207 automated tests pass. Everything is reproducible with one command (`python -m src.pipeline`).

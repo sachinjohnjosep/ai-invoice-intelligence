@@ -2,6 +2,8 @@
 
 A decision-support system for accounts-payable teams. It reads invoices from PDFs (including scans), checks them, gives each one a transparent 0-100 risk score with reasons in plain language, and routes suspicious invoices to a human reviewer who approves, rejects or escalates them.
 
+**Live demo:** https://ai-invoice-intelligence-aypyyhba4mfymqjnj4bugt.streamlit.app (it may take a minute to wake up if nobody has used it recently)
+
 > **All data in this repository is synthetic.** The system flags *invoices that need a human look*; it never declares an invoice fraudulent. The risk score is a prioritisation score, not a calibrated probability.
 
 ![Overview page](docs/images/overview.png)
@@ -228,7 +230,7 @@ streamlit run app/dashboard.py
 ```
 The dashboard also builds the database by itself on first start if it is missing. Notebooks in `notebooks/` are executed with outputs and can be opened in Jupyter or Colab.
 
-**Deployment:** the app is ready for Streamlit Community Cloud (`packages.txt` installs Tesseract). See [docs/deployment.md](docs/deployment.md).
+**Deployment:** the app runs on Streamlit Community Cloud ([live demo](https://ai-invoice-intelligence-aypyyhba4mfymqjnj4bugt.streamlit.app)); `packages.txt` installs Tesseract. See [docs/deployment.md](docs/deployment.md).
 
 ## Limitations
 - **Synthetic data.** Anomalies follow rules I designed, so the models learn those rules. Scores on real invoices would be lower, and real fraud adapts.
