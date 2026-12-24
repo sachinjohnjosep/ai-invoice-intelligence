@@ -8,8 +8,12 @@ Open **cmd** and run these one at a time.
 ```
 cd C:\Users\sachi\ai-invoice-intelligence
 ```
+The commit history on GitHub was cleaned up, so use these two commands instead of `git pull` (they replace your local copy with the GitHub version; your generated data and database are not touched):
 ```
-git pull
+git fetch origin
+```
+```
+git reset --hard origin/main
 ```
 
 ## 2. Install the new packages (SHAP, PyMuPDF, Streamlit, ...)
